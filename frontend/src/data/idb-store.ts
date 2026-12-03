@@ -72,9 +72,22 @@ export type SyncQueueEntry = {
   rowId: number
   action: 'create' | 'update' | 'delete'
   payload: Record<string, string>
+  /** 离线排入时的字段快照与状态，用于判断档案是否已经真实走到目标状态 */
+  expected?: { status?: string; fields?: Record<string, string> }
+  /** 排入时档案的原状；与现状比对可确认这笔操作是否真的改动过档案 */
+  baseline?: { status?: string; fields?: Record<string, string> }
+  /** 人工回执：已核实档案确有对应改动 */
+  receipt?: {
+    checkedAt: string
+    changed: boolean
+    status: string
+    note: string
+  }
   createdAt: string
   retries: number
   synced: boolean
+  /** 同步失败或回执对不上时的原因，续办页需要展示 */
+  lastError?: string
 }
 
 const SYNC_STORE = 'sync_queue'
@@ -129,6 +142,51 @@ export async function getPendingSyncs(): Promise<SyncQueueEntry[]> {
   })
 }
 
+export async function getSyncEntries(): Promise<SyncQueueEntry[]> {
+  const db = await openSyncDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SYNC_STORE, 'readonly')
+    const store = tx.objectStore(SYNC_STORE)
+    const request = store.getAll()
+    request.onsuccess = () => {
+      db.close()
+      const entries = (request.result as SyncQueueEntry[]).sort((a, b) => a.id - b.id)
+      resolve(entries)
+    }
+    request.onerror = () => {
+      db.close()
+      reject(request.error)
+    }
+  })
+}
+
+export async function updateSyncEntry(
+  id: number,
+  patch: Partial<Omit<SyncQueueEntry, 'id'>>,
+): Promise<SyncQueueEntry | null> {
+  const db = await openSyncDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SYNC_STORE, 'readwrite')
+    const store = tx.objectStore(SYNC_STORE)
+    const getReq = store.get(id)
+    let updated: SyncQueueEntry | null = null
+    getReq.onsuccess = () => {
+      const entry = getReq.result as SyncQueueEntry | undefined
+      if (!entry) return
+      updated = { ...entry, ...patch, id: entry.id }
+      store.put(updated)
+    }
+    tx.oncomplete = () => {
+      db.close()
+      resolve(updated)
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error)
+    }
+  })
+}
+
 export async function markSynced(id: number): Promise<void> {
   const db = await openSyncDB()
   return new Promise((resolve, reject) => {
@@ -142,6 +200,22 @@ export async function markSynced(id: number): Promise<void> {
         store.put(entry)
       }
     }
+    tx.oncomplete = () => {
+      db.close()
+      resolve()
+    }
+    tx.onerror = () => {
+      db.close()
+      reject(tx.error)
+    }
+  })
+}
+
+export async function deleteSyncEntry(id: number): Promise<void> {
+  const db = await openSyncDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SYNC_STORE, 'readwrite')
+    tx.objectStore(SYNC_STORE).delete(id)
     tx.oncomplete = () => {
       db.close()
       resolve()

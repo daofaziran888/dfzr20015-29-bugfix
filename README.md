@@ -71,6 +71,19 @@ npm run build
   `frontend/src/domain/<模块>.ts`，共享页面不写业务判断。
 - 想回到初始数据：清掉浏览器里 `field-patrol:entries` 这一项，或调用 `resetModule(模块)`。
 
+## 离线队列与生效回执
+
+- 离线时执行的动作（登记、状态流转、字段校正、删除）通过
+  `frontend/src/services/sync-service.ts` 的 `queueOfflineAction` 排入 IndexedDB 队列，
+  同时记录操作前的档案原状（baseline）和离线时想要达到的目标（expected）。
+- 同步、续办时逐笔真正写档案，并且只有档案确实发生了对应改动才标记为已同步；
+  档案不存在、动作被拦截或状态没落到目标时，队列项保留并带 `lastError`。
+- 同一笔离线操作重放时先比对档案现状：已经落地就直接结清，不会再次改动，
+  也不会顺带改动同模块的其他地块。
+- 地块档案页可点「核对档案实际回执」，按档案现状判断某笔操作是否生效；
+  核对不通过的仍留在同步页待续办，回执里写明是哪张档案、做了什么操作、
+  目标与现状的差别。同步页进入时会先自动核对，再列出没办完的项目。
+
 ## 工作台使用
 
 移动入口 /desk/index.html。使用 HTTPS 或 localhost 首次在线打开。草稿存于 localStorage，确认的日志存于 IndexedDB。支持定位、离线重开及 JSON 导出，数据按设备及站点保留。
